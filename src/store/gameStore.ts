@@ -43,6 +43,8 @@ interface GameState {
   result: SeasonResult | null
   respinsUsed: number
   spinIndex: SpinEntry[]
+  spinError: string | null
+  pendingNextSpin: boolean
   simulationError: string | null
   seasonPerk: SeasonPerk | null
   runSeed: number | null
@@ -60,6 +62,7 @@ interface GameState {
   initSpinIndex: () => Promise<void>
   startSpin: () => Promise<void>
   respinCurrent: () => Promise<void>
+  retryNextSpin: () => Promise<void>
   selectPick: (slot: SlotType, option: DraftPick['option']) => Promise<void>
   setSimulationEra: (era: SimulationEraChoice) => void
   finishBandit: (perk: SeasonPerk | null) => Promise<void>
@@ -75,7 +78,9 @@ export function allSlotsFilled(picks: DraftPick[]): boolean {
 }
 
 const SPIN_DURATION_MS = 2800
+const MAX_FALLBACK_PACK_ATTEMPTS = 2
 let simulationPromise: Promise<void> | null = null
+let spinRequestId = 0
 
 function spinSeedFor(
   runSeed: number | null,
@@ -119,21 +124,39 @@ async function spinForSlot(
 }> {
   const allEntries = spinIndex.length > 0 ? spinIndex : await loadSpinIndex()
   const entries = filterSpinEntries(allEntries, draftFilter)
-  const pickOptions = {
-    excludedKeys: rolledKeysSet(excludedKeys),
-    excludedConstructorIds: rolledKeysSet(excludedConstructorIds),
+  const excludedSet = new Set(rolledKeysSet(excludedKeys))
+  const excludedConstructors = rolledKeysSet(excludedConstructorIds)
+  const spinDelay = new Promise<void>((r) => setTimeout(r, SPIN_DURATION_MS))
+
+  let lastError: unknown = null
+  for (let attempt = 0; attempt <= MAX_FALLBACK_PACK_ATTEMPTS; attempt++) {
+    const pickOptions = {
+      excludedKeys: excludedSet,
+      excludedConstructorIds: excludedConstructors,
+    }
+    const subSeed =
+      attempt === 0 && !randomRespin && runSeed !== null
+        ? spinSeedFor(runSeed, pickCount, respinsAtSlot)
+        : null
+    const spinEntry =
+      subSeed !== null
+        ? pickSpinWithRand(entries, seededRandom(subSeed), pickOptions)
+        : pickRandomSpin(entries, Math.random, pickOptions)
+
+    try {
+      const seasonPack = await loadSeasonPack(spinEntry.year, spinEntry.constructorId)
+      await spinDelay
+      return { spinEntry, seasonPack }
+    } catch (err) {
+      lastError = err
+      excludedSet.add(spinEntryKey(spinEntry))
+      console.warn(`Failed to load pack ${spinEntry.year}/${spinEntry.constructorId}; retrying fallback`, err)
+    }
   }
-  const subSeed =
-    !randomRespin && runSeed !== null ? spinSeedFor(runSeed, pickCount, respinsAtSlot) : null
-  const spinEntry =
-    subSeed !== null
-      ? pickSpinWithRand(entries, seededRandom(subSeed), pickOptions)
-      : pickRandomSpin(entries, Math.random, pickOptions)
-  const [, seasonPack] = await Promise.all([
-    new Promise<void>((r) => setTimeout(r, SPIN_DURATION_MS)),
-    loadSeasonPack(spinEntry.year, spinEntry.constructorId),
-  ])
-  return { spinEntry, seasonPack }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Could not load a team pack. Please check your connection and try again.')
 }
 
 function eraFromSpin(entry: SpinEntry): SimulationEraChoice {
@@ -172,6 +195,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   result: null,
   respinsUsed: 0,
   spinIndex: [],
+  spinError: null,
+  pendingNextSpin: false,
   simulationError: null,
   seasonPerk: null,
   runSeed: null,
@@ -183,11 +208,14 @@ export const useGameStore = create<GameState>((set, get) => ({
   slotRolledConstructorIds: [],
 
   setMode: (mode, eraPolicy = '2026') => {
+    spinRequestId++
     const policy = mode === 'classic' ? '2026' : eraPolicy
     set({
       mode,
       phase: 'priority',
       driverPriority: null,
+      spinError: null,
+      pendingNextSpin: false,
       simulationEraPolicy: policy,
       simulationEra: { type: '2026' },
     })
@@ -212,54 +240,76 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   initSpinIndex: async () => {
-    const [spinIndex, simulationGrid] = await Promise.all([
-      loadSpinIndex(),
-      loadSimulationGrid().catch((err) => {
-        console.error('Failed to preload simulation grid', err)
-        return null
-      }),
-    ])
-    set({ spinIndex, simulationGrid: simulationGrid ?? DEFAULT_SIMULATION_GRID })
+    set({ spinError: null })
+    try {
+      const [spinIndex, simulationGrid] = await Promise.all([
+        loadSpinIndex(),
+        loadSimulationGrid().catch((err) => {
+          console.error('Failed to preload simulation grid', err)
+          return null
+        }),
+      ])
+      set({ spinIndex, simulationGrid: simulationGrid ?? DEFAULT_SIMULATION_GRID, spinError: null })
+    } catch (err) {
+      console.error('Failed to load spin index', err)
+      set({ spinError: 'Could not load team data. Check your connection and try again.' })
+    }
   },
 
   startSpin: async () => {
+    if (get().phase === 'spinning') return
+    const reqId = ++spinRequestId
     const { spinIndex, simulationGrid, runSeed, simulationEraPolicy, draftFilter } = get()
-    set({ phase: 'spinning', respinsAtCurrentSlot: 0 })
-    const { spinEntry, seasonPack } = await spinForSlot(
-      spinIndex,
-      runSeed,
-      0,
-      0,
-      [],
-      [],
-      false,
-      draftFilter,
-    )
-    const entries = spinIndex.length > 0 ? spinIndex : await loadSpinIndex()
-    const simulationEra: SimulationEraChoice =
-      simulationEraPolicy === 'historical-first-spin'
-        ? eraFromSpin(spinEntry)
-        : { type: '2026' }
-    const rollRecord = recordRoll([], [], spinEntry)
-    set({
-      spinEntry,
-      seasonPack,
-      phase: 'draft',
-      picks: [],
-      result: null,
-      simulationError: null,
-      spinIndex: entries,
-      simulationGrid: simulationGrid ?? get().simulationGrid,
-      respinsUsed: 0,
-      seasonPerk: null,
-      simulationEra,
-      respinsAtCurrentSlot: 0,
-      rolledSpinKeys: rollRecord.rolledSpinKeys,
-      slotRolledConstructorIds: rollRecord.slotRolledConstructorIds,
-    })
+    set({ phase: 'spinning', respinsAtCurrentSlot: 0, spinError: null, pendingNextSpin: false })
+    try {
+      const { spinEntry, seasonPack } = await spinForSlot(
+        spinIndex,
+        runSeed,
+        0,
+        0,
+        [],
+        [],
+        false,
+        draftFilter,
+      )
+      if (reqId !== spinRequestId) return
+      const entries = spinIndex.length > 0 ? spinIndex : await loadSpinIndex()
+      if (reqId !== spinRequestId) return
+      const simulationEra: SimulationEraChoice =
+        simulationEraPolicy === 'historical-first-spin'
+          ? eraFromSpin(spinEntry)
+          : { type: '2026' }
+      const rollRecord = recordRoll([], [], spinEntry)
+      set({
+        spinEntry,
+        seasonPack,
+        phase: 'draft',
+        picks: [],
+        result: null,
+        spinError: null,
+        pendingNextSpin: false,
+        simulationError: null,
+        spinIndex: entries,
+        simulationGrid: simulationGrid ?? get().simulationGrid,
+        respinsUsed: 0,
+        seasonPerk: null,
+        simulationEra,
+        respinsAtCurrentSlot: 0,
+        rolledSpinKeys: rollRecord.rolledSpinKeys,
+        slotRolledConstructorIds: rollRecord.slotRolledConstructorIds,
+      })
+    } catch (err) {
+      if (reqId !== spinRequestId) return
+      console.error('Failed to start spin', err)
+      set({
+        phase: 'spin',
+        spinError: 'Spin timed out or failed to load a team. Please try again.',
+      })
+    }
   },
 
   respinCurrent: async () => {
+    if (get().phase === 'spinning') return
     const {
       respinsUsed,
       spinIndex,
@@ -272,29 +322,80 @@ export const useGameStore = create<GameState>((set, get) => ({
     } = get()
     const maxRespins = isDevUnlocked() ? Number.POSITIVE_INFINITY : RESPINS_PER_RUN
     if (respinsUsed >= maxRespins) return
+    const reqId = ++spinRequestId
     const nextRespin = respinsAtCurrentSlot + 1
-    set({ phase: 'spinning' })
-    const { spinEntry, seasonPack } = await spinForSlot(
-      spinIndex,
-      runSeed,
-      picks.length,
-      nextRespin,
-      rolledSpinKeys,
-      slotRolledConstructorIds,
-      true,
-      draftFilter,
-    )
-    const rollRecord = recordRoll(rolledSpinKeys, slotRolledConstructorIds, spinEntry)
-    set({
-      spinEntry,
-      seasonPack,
-      phase: 'draft',
-      picks,
-      respinsUsed: respinsUsed + 1,
-      respinsAtCurrentSlot: nextRespin,
-      rolledSpinKeys: rollRecord.rolledSpinKeys,
-      slotRolledConstructorIds: rollRecord.slotRolledConstructorIds,
-    })
+    set({ phase: 'spinning', spinError: null })
+    try {
+      const { spinEntry, seasonPack } = await spinForSlot(
+        spinIndex,
+        runSeed,
+        picks.length,
+        nextRespin,
+        rolledSpinKeys,
+        slotRolledConstructorIds,
+        true,
+        draftFilter,
+      )
+      if (reqId !== spinRequestId) return
+      const rollRecord = recordRoll(rolledSpinKeys, slotRolledConstructorIds, spinEntry)
+      set({
+        spinEntry,
+        seasonPack,
+        phase: 'draft',
+        picks,
+        spinError: null,
+        pendingNextSpin: false,
+        respinsUsed: respinsUsed + 1,
+        respinsAtCurrentSlot: nextRespin,
+        rolledSpinKeys: rollRecord.rolledSpinKeys,
+        slotRolledConstructorIds: rollRecord.slotRolledConstructorIds,
+      })
+    } catch (err) {
+      if (reqId !== spinRequestId) return
+      console.error('Failed to respin', err)
+      set({
+        phase: 'draft',
+        spinError: 'Re-spin timed out or failed to load a team. Your re-spin was not used — try again.',
+      })
+    }
+  },
+
+  retryNextSpin: async () => {
+    if (get().phase === 'spinning') return
+    const { spinIndex, runSeed, picks, rolledSpinKeys, draftFilter } = get()
+    const reqId = ++spinRequestId
+    set({ phase: 'spinning', spinError: null, respinsAtCurrentSlot: 0, slotRolledConstructorIds: [] })
+    try {
+      const spun = await spinForSlot(
+        spinIndex,
+        runSeed,
+        picks.length,
+        0,
+        rolledSpinKeys,
+        [],
+        false,
+        draftFilter,
+      )
+      if (reqId !== spinRequestId) return
+      const rollRecord = recordRoll(rolledSpinKeys, [], spun.spinEntry)
+      set({
+        spinEntry: spun.spinEntry,
+        seasonPack: spun.seasonPack,
+        phase: 'draft',
+        spinError: null,
+        pendingNextSpin: false,
+        rolledSpinKeys: rollRecord.rolledSpinKeys,
+        slotRolledConstructorIds: rollRecord.slotRolledConstructorIds,
+      })
+    } catch (err) {
+      if (reqId !== spinRequestId) return
+      console.error('Failed to load next spin', err)
+      set({
+        phase: 'draft',
+        pendingNextSpin: true,
+        spinError: 'Could not load the next team. Tap below to retry.',
+      })
+    }
   },
 
   setSimulationEra: (era) => set({ simulationEra: era }),
@@ -359,6 +460,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   selectPick: async (slot, option) => {
+    if (get().phase === 'spinning' || get().pendingNextSpin) return
     const { picks, seasonPack, spinIndex, runSeed } = get()
     if (!seasonPack) return
     if (picks.some((p) => p.slot === slot)) return
@@ -373,13 +475,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     const newPicks = [...picks, newPick]
 
-    set({ picks: newPicks, simulationError: null })
+    set({ picks: newPicks, simulationError: null, spinError: null })
 
     if (allSlotsFilled(newPicks)) {
-      set({ picks: newPicks, phase: 'bandit', seasonPerk: null })
+      set({ picks: newPicks, phase: 'bandit', seasonPerk: null, pendingNextSpin: false })
       return
     }
 
+    const reqId = ++spinRequestId
     set({ phase: 'spinning', respinsAtCurrentSlot: 0, slotRolledConstructorIds: [] })
     try {
       const { rolledSpinKeys, draftFilter } = get()
@@ -393,18 +496,25 @@ export const useGameStore = create<GameState>((set, get) => ({
         false,
         draftFilter,
       )
+      if (reqId !== spinRequestId) return
       const rollRecord = recordRoll(rolledSpinKeys, [], spun.spinEntry)
       set({
         spinEntry: spun.spinEntry,
         seasonPack: spun.seasonPack,
         phase: 'draft',
+        spinError: null,
+        pendingNextSpin: false,
         rolledSpinKeys: rollRecord.rolledSpinKeys,
         slotRolledConstructorIds: rollRecord.slotRolledConstructorIds,
       })
     } catch (err) {
+      if (reqId !== spinRequestId) return
       console.error('Failed to load next spin', err)
-      set({ phase: 'draft' })
-      throw err
+      set({
+        phase: 'draft',
+        pendingNextSpin: true,
+        spinError: 'Could not load the next team. Tap below to retry.',
+      })
     }
   },
 
@@ -433,7 +543,8 @@ export const useGameStore = create<GameState>((set, get) => ({
     await get().beginSimulation()
   },
 
-  reset: () =>
+  reset: () => {
+    spinRequestId++
     set({
       phase: 'mode',
       driverPriority: null,
@@ -443,6 +554,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       picks: [],
       result: null,
       respinsUsed: 0,
+      spinError: null,
+      pendingNextSpin: false,
       simulationError: null,
       seasonPerk: null,
       runSeed: null,
@@ -452,7 +565,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       respinsAtCurrentSlot: 0,
       rolledSpinKeys: [],
       slotRolledConstructorIds: [],
-    }),
+    })
+  },
 
   goToPhase: (phase) => set({ phase }),
 }))

@@ -16,7 +16,6 @@ import {
   DRIVER_PRIORITY_LABELS,
   parseDraftFilter,
   parseEraPolicy,
-  SLOT_ORDER,
 } from '../types/game'
 import type { SimulationEraChoice } from '../types/game'
 import { RESPINS_PER_RUN } from '../config/gameConfig'
@@ -50,6 +49,8 @@ export function Play() {
     result,
     respinsUsed,
     spinIndex,
+    spinError,
+    pendingNextSpin,
     runSeed,
     setMode,
     setDraftFilter,
@@ -58,6 +59,7 @@ export function Play() {
     initSpinIndex,
     startSpin,
     respinCurrent,
+    retryNextSpin,
     selectPick,
     finishBandit,
     beginSimulation,
@@ -70,7 +72,7 @@ export function Play() {
   const respinsRemaining =
     maxRespins === null ? null : Math.max(0, maxRespins - respinsUsed)
 
-  const [isSpinning, setIsSpinning] = useState(false)
+  const isSpinning = phase === 'spinning'
   const [tickerRound, setTickerRound] = useState(0)
   const [tickerPoints, setTickerPoints] = useState(0)
   const [simSpeed, setSimSpeed] = useState<SimulationSpeed>('1x')
@@ -105,10 +107,6 @@ export function Play() {
     const parsed = parseRunSeed(seedParam)
     if (parsed) setRunSeed(parsed)
   }, [seedParam, setRunSeed])
-
-  useEffect(() => {
-    setIsSpinning(phase === 'spinning')
-  }, [phase])
 
   const draftComplete = allSlotsFilled(picks)
 
@@ -155,15 +153,14 @@ export function Play() {
     }
   }, [phase, result, simSpeed, finishSimulation])
 
-  const handleSpin = async () => {
-    setIsSpinning(true)
-    await startSpin()
-    setIsSpinning(false)
+  const handleSpin = () => {
+    startSpin().catch(console.error)
   }
 
   const canRespin =
     (devUnlocked || respinsRemaining === null || respinsRemaining > 0) &&
     !isSpinning &&
+    !pendingNextSpin &&
     !!seasonPack
 
   const handleRespin = () => {
@@ -172,21 +169,18 @@ export function Play() {
     respinCurrent().catch(console.error)
   }
 
+  const handleRetryNextSpin = () => {
+    spinReelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    retryNextSpin().catch(console.error)
+  }
+
   const optionGroups = seasonPack ? getAllAvailableOptionGroups(seasonPack.draftPool, picks) : []
 
-  const handleSelect = async (
+  const handleSelect = (
     slot: Parameters<typeof selectPick>[0],
     option: Parameters<typeof selectPick>[1],
   ) => {
-    const isFinalPick = picks.length === SLOT_ORDER.length - 1
-    if (!isFinalPick) setIsSpinning(true)
-    try {
-      await selectPick(slot, option)
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setIsSpinning(false)
-    }
+    selectPick(slot, option).catch(console.error)
   }
 
   const driver1Name = picks.find((p) => p.slot === 'driver1')?.option.name ?? 'Driver 1'
@@ -261,6 +255,20 @@ export function Play() {
               onSpin={handleSpin}
               spinReady={filteredSpinPool.length > 0}
             />
+            {spinError && !isSpinning && (
+              <div className="mt-4 np-inset p-4 text-center space-y-2 max-w-md w-full">
+                <p className="text-sm text-destructive">{spinError}</p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    (spinIndex.length === 0 ? initSpinIndex() : startSpin()).catch(console.error)
+                  }
+                  className="np-btn-secondary text-xs min-h-0 py-1.5 px-3 np-focus"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -290,8 +298,26 @@ export function Play() {
                 currentConstructorName={seasonPack?.constructorName}
                 currentYear={seasonPack?.year}
               />
-              {!isSpinning && seasonPack && !draftComplete ? (
+              {!isSpinning && pendingNextSpin ? (
+                <div className="np-panel text-center space-y-3">
+                  <p className="text-sm text-destructive">
+                    {spinError ?? 'Could not load the next team.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleRetryNextSpin}
+                    className="np-btn-primary text-sm np-focus"
+                  >
+                    Spin next team
+                  </button>
+                </div>
+              ) : !isSpinning && seasonPack && !draftComplete ? (
                 <div>
+                  {spinError && (
+                    <div className="mb-4 np-inset px-4 py-3 text-sm text-destructive">
+                      {spinError}
+                    </div>
+                  )}
                   <h2 className="font-serif text-lg font-bold mb-1 text-foreground">
                     Choose a component
                   </h2>

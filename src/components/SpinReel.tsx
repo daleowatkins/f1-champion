@@ -39,6 +39,7 @@ export function SpinReel({
     if (pool.length === 0) return
 
     let cancelled = false
+    let timerId: ReturnType<typeof setTimeout> | null = null
     stepRef.current = 0
 
     const tick = () => {
@@ -47,12 +48,13 @@ export function SpinReel({
       setDisplay(pool[idx])
       stepRef.current++
       const delay = Math.min(40 + stepRef.current * stepRef.current * 2.5, 220)
-      setTimeout(tick, delay)
+      timerId = setTimeout(tick, delay)
     }
 
     tick()
     return () => {
       cancelled = true
+      if (timerId !== null) clearTimeout(timerId)
     }
   }, [isSpinning, entry, spinPool])
 

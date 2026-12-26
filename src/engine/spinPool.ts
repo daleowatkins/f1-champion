@@ -39,16 +39,81 @@ export function gridDriverId(teamId: string, driverId: string): string {
   return `${teamId}__${driverId}`
 }
 
+const FETCH_TIMEOUT_MS = 8000
+const FETCH_RETRY_DELAYS_MS = [300, 800]
+
+const seasonPackCache = new Map<string, SeasonPack>()
+
+export function clearSeasonPackCache(): void {
+  seasonPackCache.clear()
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  errorMessage: string,
+  opts: { timeoutMs?: number; retries?: number } = {},
+): Promise<T> {
+  const timeoutMs = opts.timeoutMs ?? FETCH_TIMEOUT_MS
+  const retries = opts.retries ?? FETCH_RETRY_DELAYS_MS.length
+  let lastError: unknown = null
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined)
+      if (!res.ok) {
+        const err = new Error(`${errorMessage} (HTTP ${res.status})`)
+        if (attempt < retries && isRetryableStatus(res.status)) {
+          lastError = err
+          await delay(FETCH_RETRY_DELAYS_MS[Math.min(attempt, FETCH_RETRY_DELAYS_MS.length - 1)])
+          continue
+        }
+        throw err
+      }
+      return (await res.json()) as T
+    } catch (err) {
+      lastError = err
+      const message = err instanceof Error ? err.message : ''
+      const nonRetryableHttp = /HTTP (4\d\d)/.test(message) && !/HTTP 429/.test(message)
+      if (attempt < retries && !nonRetryableHttp) {
+        await delay(FETCH_RETRY_DELAYS_MS[Math.min(attempt, FETCH_RETRY_DELAYS_MS.length - 1)])
+        continue
+      }
+      throw lastError instanceof Error ? lastError : new Error(errorMessage)
+    } finally {
+      if (timer !== null) clearTimeout(timer)
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(errorMessage)
+}
+
 export async function loadSpinIndex(): Promise<SpinEntry[]> {
-  const res = await fetch(publicUrl('data/spin-index.json'))
-  if (!res.ok) throw new Error('Failed to load spin index')
-  return res.json()
+  return fetchJsonWithRetry<SpinEntry[]>(
+    publicUrl('data/spin-index.json'),
+    'Failed to load spin index',
+  )
 }
 
 export async function loadSeasonPack(year: number, constructorId: string): Promise<SeasonPack> {
-  const res = await fetch(publicUrl(`data/seasons/${year}/${constructorId}.json`))
-  if (!res.ok) throw new Error(`Failed to load season pack for ${constructorId} ${year}`)
-  return res.json()
+  const key = `${year}/${constructorId}`
+  const cached = seasonPackCache.get(key)
+  if (cached) return cached
+  const pack = await fetchJsonWithRetry<SeasonPack>(
+    publicUrl(`data/seasons/${year}/${constructorId}.json`),
+    `Failed to load season pack for ${constructorId} ${year}`,
+  )
+  seasonPackCache.set(key, pack)
+  return pack
 }
 
 export async function loadSimulationGrid(): Promise<SimulationGrid> {
