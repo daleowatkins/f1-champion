@@ -47,12 +47,40 @@ function fullPicks(pack: SeasonPack): DraftPick[] {
 describe('simulateSeason 2026 grid', () => {
   const grid = loadGrid()
 
-  it('includes the full ten-team 2026 grid with McLaren and Audi', () => {
-    expect(grid.teams).toHaveLength(10)
+  it('includes the full eleven-team 2026 grid with McLaren, Audi, and Cadillac', () => {
+    expect(grid.teams).toHaveLength(11)
     expect(grid.teams.some((t) => t.id === 'mclaren')).toBe(true)
     expect(grid.teams.some((t) => t.id === 'audi')).toBe(true)
+    expect(grid.teams.some((t) => t.id === 'cadillac')).toBe(true)
     expect(grid.teams.some((t) => t.id === 'kick-sauber')).toBe(false)
     expect(grid.teams.find((t) => t.id === 'mclaren')?.drivers).toHaveLength(2)
+  })
+
+  it('has accurate 2026 driver lineups for Red Bull, Racing Bulls, Alpine, and Cadillac', () => {
+    const redBull = grid.teams.find((t) => t.id === 'red-bull')?.drivers.map((d) => d.name) ?? []
+    expect(redBull.some((n) => n.includes('Verstappen'))).toBe(true)
+    expect(redBull.some((n) => n.includes('Hadjar'))).toBe(true)
+
+    const racingBulls =
+      grid.teams.find((t) => t.id === 'racing-bulls')?.drivers.map((d) => d.name) ?? []
+    expect(racingBulls.some((n) => n.includes('Lawson'))).toBe(true)
+    expect(racingBulls.some((n) => n.includes('Lindblad'))).toBe(true)
+
+    const alpine = grid.teams.find((t) => t.id === 'alpine')?.drivers.map((d) => d.name) ?? []
+    expect(alpine.some((n) => n.includes('Gasly'))).toBe(true)
+    expect(alpine.some((n) => n.includes('Colapinto'))).toBe(true)
+
+    const cadillac = grid.teams.find((t) => t.id === 'cadillac')?.drivers.map((d) => d.name) ?? []
+    expect(cadillac.some((n) => n.includes('Pérez'))).toBe(true)
+    expect(cadillac.some((n) => n.includes('Bottas'))).toBe(true)
+  })
+
+  it('grid has no duplicate drivers across teams', () => {
+    const baseIds = grid.teams.flatMap((t) => t.drivers.map((d) => d.id.split('__')[1]))
+    expect(baseIds.length).toBe(new Set(baseIds).size)
+
+    const names = grid.teams.flatMap((t) => t.drivers.map((d) => d.name))
+    expect(names.length).toBe(new Set(names).size)
   })
 
   it('grid drivers use individual ratings with team car pace', () => {

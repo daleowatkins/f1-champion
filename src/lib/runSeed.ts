@@ -1,5 +1,5 @@
 import { pickRandomSpin, type SpinPickOptions } from '../engine/spinPool'
-import type { GameMode, SimulationEraPolicy, SpinEntry } from '../types/game'
+import type { DraftFilterId, GameMode, SimulationEraPolicy, SpinEntry } from '../types/game'
 
 export function deriveSeed(base: number, label: string): number {
   let h = Math.abs(Math.floor(base)) % 2147483646
@@ -40,7 +40,7 @@ export function parseRunSeed(input: string): number | null {
 
 export function formatShareUrl(
   seed: number,
-  options?: { mode?: GameMode; eraPolicy?: SimulationEraPolicy },
+  options?: { mode?: GameMode; eraPolicy?: SimulationEraPolicy; draftFilter?: DraftFilterId },
 ): string {
   const base = window.location.origin + import.meta.env.BASE_URL.replace(/\/$/, '')
   const params = new URLSearchParams({
@@ -49,6 +49,9 @@ export function formatShareUrl(
   })
   if (options?.eraPolicy === 'historical-first-spin') {
     params.set('era', 'historical')
+  }
+  if (options?.draftFilter && options.draftFilter !== 'all') {
+    params.set('filter', options.draftFilter)
   }
   return `${base}/play?${params}`
 }

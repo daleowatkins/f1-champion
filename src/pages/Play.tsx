@@ -1,28 +1,38 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { allSlotsFilled, useGameStore } from '../store/gameStore'
 import { SpinReel } from '../components/SpinReel'
 import { DraftBoard } from '../components/DraftBoard'
 import { OptionPool } from '../components/OptionPool'
-import { SeasonTicker } from '../components/SeasonTicker'
+import { SeasonTicker, type SimulationSpeed } from '../components/SeasonTicker'
 import { ResultsPanel } from '../components/ResultsPanel'
 import { PrioritySelect } from '../components/PrioritySelect'
 import { TeamRatingsPanel } from '../components/TeamRatingsPanel'
 import { SeasonBandit } from '../components/SeasonBandit'
-import { getAllAvailableOptionGroups } from '../engine/spinPool'
+import { filterSpinEntries, getAllAvailableOptionGroups } from '../engine/spinPool'
 import { parseRunSeed } from '../lib/runSeed'
-import { DRIVER_PRIORITY_LABELS, parseEraPolicy, SLOT_ORDER } from '../types/game'
+import {
+  DRAFT_FILTER_OPTIONS,
+  DRIVER_PRIORITY_LABELS,
+  parseDraftFilter,
+  parseEraPolicy,
+  SLOT_ORDER,
+} from '../types/game'
 import type { SimulationEraChoice } from '../types/game'
 import { RESPINS_PER_RUN } from '../config/gameConfig'
 import { useDevGate } from '../hooks/useDevGate'
 
-const RACE_TICK_MS = 1100
+const SPEED_MS: Record<SimulationSpeed, number> = {
+  '1x': 1100,
+  '2x': 450,
+}
 const RESULTS_PAUSE_MS = 1200
 
 export function Play() {
   const [searchParams] = useSearchParams()
   const mode = (searchParams.get('mode') as 'classic' | 'expert') ?? 'classic'
   const eraParam = searchParams.get('era')
+  const filterParam = searchParams.get('filter')
   const eraPolicy = parseEraPolicy(mode, eraParam)
   const seedParam = searchParams.get('seed')
   const devUnlocked = useDevGate()
@@ -35,12 +45,14 @@ export function Play() {
     simulationGrid,
     simulationEra,
     simulationEraPolicy,
+    draftFilter,
     picks,
     result,
     respinsUsed,
     spinIndex,
     runSeed,
     setMode,
+    setDraftFilter,
     setRunSeed,
     setDriverPriority,
     initSpinIndex,
@@ -61,12 +73,32 @@ export function Play() {
   const [isSpinning, setIsSpinning] = useState(false)
   const [tickerRound, setTickerRound] = useState(0)
   const [tickerPoints, setTickerPoints] = useState(0)
+  const [simSpeed, setSimSpeed] = useState<SimulationSpeed>('1x')
   const simulationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const simRoundRef = useRef(0)
+  const simPointsRef = useRef(0)
+  const spinReelRef = useRef<HTMLDivElement>(null)
+
+  const filteredSpinPool = useMemo(
+    () => filterSpinEntries(spinIndex, draftFilter),
+    [spinIndex, draftFilter],
+  )
+
+  const activeFilterLabel = useMemo(() => {
+    if (draftFilter === 'all') return null
+    return DRAFT_FILTER_OPTIONS.find((f) => f.id === draftFilter)?.label ?? null
+  }, [draftFilter])
 
   useEffect(() => {
     setMode(mode, eraPolicy)
     initSpinIndex().catch(console.error)
   }, [mode, eraPolicy, setMode, initSpinIndex])
+
+  useEffect(() => {
+    if (filterParam) {
+      setDraftFilter(parseDraftFilter(filterParam))
+    }
+  }, [filterParam, setDraftFilter])
 
   useEffect(() => {
     if (!seedParam) return
@@ -86,39 +118,58 @@ export function Play() {
       clearInterval(simulationTimerRef.current)
       simulationTimerRef.current = null
     }
+    simRoundRef.current = result.raceResults.length
+    simPointsRef.current = result.totalPoints
     setTickerRound(result.raceResults.length)
     setTickerPoints(result.totalPoints)
     finishSimulation()
   }, [result, finishSimulation])
 
   useEffect(() => {
+    if (phase !== 'simulate') {
+      simRoundRef.current = 0
+      simPointsRef.current = 0
+    }
+  }, [phase])
+
+  useEffect(() => {
     if (phase !== 'simulate' || !result) return
     const results = result.raceResults
-    let round = 0
-    let points = 0
     const interval = setInterval(() => {
-      round++
-      if (round > results.length) {
+      const nextRound = simRoundRef.current + 1
+      if (nextRound > results.length) {
         clearInterval(interval)
         simulationTimerRef.current = null
         setTimeout(() => finishSimulation(), RESULTS_PAUSE_MS)
         return
       }
-      points += results[round - 1].teamPoints
-      setTickerRound(round)
-      setTickerPoints(points)
-    }, RACE_TICK_MS)
+      simRoundRef.current = nextRound
+      simPointsRef.current += results[nextRound - 1].teamPoints
+      setTickerRound(nextRound)
+      setTickerPoints(simPointsRef.current)
+    }, SPEED_MS[simSpeed])
     simulationTimerRef.current = interval
     return () => {
       clearInterval(interval)
       simulationTimerRef.current = null
     }
-  }, [phase, result, finishSimulation])
+  }, [phase, result, simSpeed, finishSimulation])
 
   const handleSpin = async () => {
     setIsSpinning(true)
     await startSpin()
     setIsSpinning(false)
+  }
+
+  const canRespin =
+    (devUnlocked || respinsRemaining === null || respinsRemaining > 0) &&
+    !isSpinning &&
+    !!seasonPack
+
+  const handleRespin = () => {
+    if (!canRespin) return
+    spinReelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    respinCurrent().catch(console.error)
   }
 
   const optionGroups = seasonPack ? getAllAvailableOptionGroups(seasonPack.draftPool, picks) : []
@@ -159,101 +210,146 @@ export function Play() {
   return (
     <div className="py-8">
       <div className={`px-4 ${showFullWidthResults ? '' : 'max-w-5xl mx-auto'}`}>
-      {phase === 'priority' && (
-        <>
-          <p className="text-center text-xs text-accent mb-4 font-semibold">
-            Season: {eraPolicy === 'historical-first-spin' ? 'Historical (set by first roll)' : '2026 Championship'}
-          </p>
-          <PrioritySelect onSelect={setDriverPriority} />
-        </>
-      )}
-
-      {showFirstSpin && (
-        <div className="flex flex-col items-center">
-          <h1 className="font-serif text-2xl sm:text-3xl font-extrabold tracking-tight mb-2 text-center text-foreground">
-            Spin your first team
-          </h1>
-          <p className="text-muted text-sm mb-8 text-center">
-            Watch the reels scroll, land on a team and year, then pick any component you like.
-          </p>
-          {driverPriority && (
-            <p className="text-xs text-accent mb-4 font-medium">
-              {DRIVER_PRIORITY_LABELS[driverPriority]}
-              {simulationEraPolicy === 'historical-first-spin' && simulationEra.type === 'historical' && (
-                <span className="block text-muted mt-1">Racing in {eraBadge(simulationEra)}</span>
-              )}
+        {phase === 'priority' && (
+          <>
+            <p className="text-center text-xs text-accent mb-4 font-semibold">
+              Season:{' '}
+              {eraPolicy === 'historical-first-spin'
+                ? 'Historical (set by first roll)'
+                : '2026 Championship'}
             </p>
-          )}
-          <SpinReel
-            entry={spinEntry}
-            spinPool={spinIndex}
-            isSpinning={isSpinning}
-            onSpin={handleSpin}
-            spinReady={spinIndex.length > 0}
-          />
-        </div>
-      )}
-
-      {showDraftLayout && (
-        <div className="lg:grid lg:grid-cols-[1fr_220px] lg:gap-8 lg:items-start">
-          <div className="space-y-6">
-            {(seasonPack && spinEntry) || isSpinning ? (
-              <SpinReel
-                entry={spinEntry}
-                spinPool={spinIndex}
-                isSpinning={isSpinning}
-                onSpin={() => {}}
-                hideSpinButton
-                onRespin={respinCurrent}
-                canRespin={
-                  (devUnlocked || respinsRemaining === null || respinsRemaining > 0) &&
-                  !isSpinning &&
-                  !!seasonPack
-                }
-                respinsRemaining={devUnlocked ? null : respinsRemaining}
-              />
-            ) : null}
-            <DraftBoard
-              picks={picks}
-              currentConstructorName={seasonPack?.constructorName}
-              currentYear={seasonPack?.year}
+            <PrioritySelect
+              onSelect={setDriverPriority}
+              draftFilter={draftFilter}
+              onDraftFilterChange={setDraftFilter}
             />
-            {!isSpinning && seasonPack && !draftComplete ? (
-              <div>
-                <h2 className="font-serif text-lg font-bold mb-1 text-foreground">Choose a component</h2>
-                <p className="text-sm text-muted mb-4">
-                  All options from {seasonPack.constructorName} {seasonPack.year} — pick one, then
-                  re-spin
-                  {maxRespins !== null && ` (${respinsRemaining ?? maxRespins} left this run)`}.
-                </p>
-                <OptionPool
-                  groups={optionGroups}
-                  mode={mode}
-                  packYear={seasonPack.year}
-                  onSelect={handleSelect}
-                  disabled={isSpinning}
-                />
+          </>
+        )}
+
+        {showFirstSpin && (
+          <div className="flex flex-col items-center">
+            <h1 className="font-serif text-2xl sm:text-3xl font-extrabold tracking-tight mb-2 text-center text-foreground">
+              Spin your first team
+            </h1>
+            <p className="text-muted text-sm mb-8 text-center">
+              Watch the reels scroll, land on a team and year, then pick any component you like.
+            </p>
+            {(driverPriority || activeFilterLabel) && (
+              <div className="flex flex-wrap justify-center items-center gap-2 mb-4">
+                {driverPriority && (
+                  <p className="text-xs text-accent font-medium">
+                    {DRIVER_PRIORITY_LABELS[driverPriority]}
+                  </p>
+                )}
+                {activeFilterLabel && (
+                  <span className="np-meta-chip text-accent border-accent">
+                    {activeFilterLabel}
+                  </span>
+                )}
+                {simulationEraPolicy === 'historical-first-spin' &&
+                  simulationEra.type === 'historical' && (
+                    <span className="text-xs text-muted">
+                      Racing in {eraBadge(simulationEra)}
+                    </span>
+                  )}
               </div>
-            ) : (
-              isSpinning && (
-                <p className="text-center text-muted text-sm py-4">
-                  {picks.length > 0 ? 'Spinning next team...' : 'Loading team...'}
-                </p>
-              )
             )}
+            <SpinReel
+              entry={spinEntry}
+              spinPool={filteredSpinPool}
+              isSpinning={isSpinning}
+              onSpin={handleSpin}
+              spinReady={filteredSpinPool.length > 0}
+            />
           </div>
-          <div className="hidden lg:block mt-6 lg:mt-0">
+        )}
+
+        {showDraftLayout && (
+          <div className="lg:grid lg:grid-cols-[1fr_220px] lg:gap-8 lg:items-start">
+            <div className="space-y-6">
+              {activeFilterLabel && (
+                <div className="flex justify-center lg:justify-start">
+                  <span className="np-meta-chip text-accent border-accent">
+                    Filter: {activeFilterLabel}
+                  </span>
+                </div>
+              )}
+              {(seasonPack && spinEntry) || isSpinning ? (
+                <div ref={spinReelRef} className="scroll-mt-24">
+                  <SpinReel
+                    entry={spinEntry}
+                    spinPool={filteredSpinPool}
+                    isSpinning={isSpinning}
+                    onSpin={() => {}}
+                    hideSpinButton
+                  />
+                </div>
+              ) : null}
+              <DraftBoard
+                picks={picks}
+                currentConstructorName={seasonPack?.constructorName}
+                currentYear={seasonPack?.year}
+              />
+              {!isSpinning && seasonPack && !draftComplete ? (
+                <div>
+                  <h2 className="font-serif text-lg font-bold mb-1 text-foreground">
+                    Choose a component
+                  </h2>
+                  <p className="text-sm text-muted mb-4">
+                    All options from {seasonPack.constructorName} {seasonPack.year} — pick one, or
+                    scroll to the bottom to spin again
+                    {maxRespins !== null && ` (${respinsRemaining ?? maxRespins} left this run)`}.
+                  </p>
+                  <OptionPool
+                    groups={optionGroups}
+                    mode={mode}
+                    packYear={seasonPack.year}
+                    onSelect={handleSelect}
+                    disabled={isSpinning}
+                  />
+                  <div className="np-inset p-4 mt-6 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div className="text-center sm:text-left">
+                      <p className="font-serif font-bold text-foreground">
+                        Not happy with these options?
+                      </p>
+                      <p className="text-xs text-muted font-mono uppercase tracking-wide mt-0.5">
+                        {devUnlocked
+                          ? 'Unlimited re-spins (dev mode)'
+                          : respinsRemaining && respinsRemaining > 0
+                            ? `${respinsRemaining} re-spin${respinsRemaining === 1 ? '' : 's'} remaining this run`
+                            : 'No re-spins remaining'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRespin}
+                      disabled={!canRespin}
+                      className="np-btn-secondary w-full sm:w-auto np-focus"
+                    >
+                      Spin again
+                      {respinsRemaining != null ? ` (${respinsRemaining} left)` : ''}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                isSpinning && (
+                  <p className="text-center text-muted text-sm py-4">
+                    {picks.length > 0 ? 'Spinning next team...' : 'Loading team...'}
+                  </p>
+                )
+              )}
+            </div>
+            <div className="hidden lg:block mt-6 lg:mt-0">
+              <TeamRatingsPanel picks={picks} />
+            </div>
+          </div>
+        )}
+
+        {picks.length > 0 && showDraftLayout && (
+          <div className="lg:hidden mt-6">
             <TeamRatingsPanel picks={picks} />
           </div>
-        </div>
-      )}
-
-      {picks.length > 0 && showDraftLayout && (
-        <div className="lg:hidden mt-6">
-          <TeamRatingsPanel picks={picks} />
-        </div>
-      )}
-
+        )}
       </div>
 
       {phase === 'bandit' && (
@@ -279,17 +375,6 @@ export function Play() {
 
       {phase === 'simulate' && result && simulationGrid && (
         <div className="w-full px-3 sm:px-4 lg:px-6">
-          {devUnlocked && (
-            <div className="flex justify-center mb-4">
-              <button
-                type="button"
-                onClick={skipSimulation}
-                className="np-btn-ghost text-sm"
-              >
-                Skip to results
-              </button>
-            </div>
-          )}
           <SeasonTicker
             result={result}
             currentRound={tickerRound || 1}
@@ -298,6 +383,9 @@ export function Play() {
             constructorName="Your Dream Team"
             driver1Name={driver1Name}
             driver2Name={driver2Name}
+            speed={simSpeed}
+            onSpeedChange={setSimSpeed}
+            onSkip={skipSimulation}
           />
         </div>
       )}
@@ -309,11 +397,14 @@ export function Play() {
             picks={picks}
             shareMode={mode}
             shareEraPolicy={simulationEraPolicy}
+            shareFilter={draftFilter}
             onPlayAgain={() => {
               reset()
               setMode(mode, eraPolicy)
               setTickerRound(0)
               setTickerPoints(0)
+              simRoundRef.current = 0
+              simPointsRef.current = 0
             }}
           />
         </div>

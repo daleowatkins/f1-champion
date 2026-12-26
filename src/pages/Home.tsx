@@ -94,7 +94,7 @@ export function Home() {
               >
                 <p className="font-semibold text-foreground">2026 Championship</p>
                 <p className="text-xs text-muted mt-0.5 font-mono uppercase tracking-wide">
-                  Norris · Antonelli · Verstappen
+                  Norris · Antonelli · Verstappen · Cadillac
                 </p>
               </Link>
               <Link
@@ -108,6 +108,24 @@ export function Home() {
               </Link>
             </div>
           </div>
+
+          <Link
+            to="/sandbox"
+            className="md:col-span-2 np-link-card border-0 np-hard-shadow-hover np-focus flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div>
+              <p className="np-label mb-1">Mode III · Free Play</p>
+              <p className="font-serif font-bold text-2xl text-foreground">
+                Sandbox &amp; Multi-Team Mode
+              </p>
+              <p className="text-sm text-muted mt-1 max-w-2xl">
+                Search and hand-pick any historical driver, chassis, or engine from 1950–2026,
+                lock &amp; randomize slots, or pit up to 4 custom squads head-to-head across the
+                full 24-race 2026 season.
+              </p>
+            </div>
+            <span className="np-btn-secondary shrink-0">Open Sandbox →</span>
+          </Link>
         </motion.div>
 
         <form

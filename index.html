@@ -20,6 +20,21 @@
       rel="stylesheet"
     />
     <title>F1 Champion — Build Your Championship Team</title>
+    <script>
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('f1-champion-theme');
+          var theme =
+            stored === 'light' || stored === 'dark'
+              ? stored
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+        } catch (e) {}
+      })();
+    </script>
     <script
       async
       src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3614630719973739"

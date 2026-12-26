@@ -11,6 +11,8 @@ export interface GridDriver {
   strength: number
   isPlayer: boolean
   dnfProfile?: PlayerDnfProfile
+  varianceMod?: number
+  pitEffects?: Pick<EngineerEffects, 'pitstopRisk' | 'pitstopPenalty'>
 }
 
 export interface RaceClassification {
@@ -76,10 +78,10 @@ export function simulateRaceClassification(
     perf: samplePerformance(
       d.strength,
       rand,
-      varianceMod,
+      d.varianceMod ?? varianceMod,
       dnfChance,
       d.dnfProfile,
-      d.isPlayer ? pitForPlayer : undefined,
+      d.pitEffects ?? (d.isPlayer ? pitForPlayer : undefined),
     ),
   }))
 
@@ -99,10 +101,10 @@ export function simulateRaceClassification(
       q: samplePerformance(
         d.strength * 1.02,
         rand,
-        varianceMod * 0.7,
+        (d.varianceMod ?? varianceMod) * 0.7,
         dnfChance * 0.35,
         d.dnfProfile,
-        d.isPlayer ? pitForPlayer : undefined,
+        d.pitEffects ?? (d.isPlayer ? pitForPlayer : undefined),
       ),
     }))
     .filter((q) => q.q !== 'DNF')

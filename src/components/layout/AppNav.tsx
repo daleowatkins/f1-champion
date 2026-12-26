@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useDevGate } from '../../hooks/useDevGate'
+import { useTheme } from '../../hooks/useTheme'
 import { cn } from '../../lib/cn'
 
 const NAV_LINKS = [
   { to: '/', label: 'Home' },
   { to: '/play?mode=classic', label: 'Play' },
+  { to: '/sandbox', label: 'Sandbox' },
   { to: '/trophy-cabinet', label: 'Trophies' },
   { to: '/how-to-play', label: 'How to play' },
   { to: '/feedback', label: 'Feedback' },
@@ -13,11 +15,12 @@ const NAV_LINKS = [
 
 const TICKER_ITEMS = [
   'WCC chase',
-  'Draft spins',
-  'Historical eras',
-  '2026 grid',
+  '2026 11-team grid',
+  'Sandbox mode',
+  'Multi-team showdowns',
+  'Night edition',
+  'Era filters',
   'Seed challenges',
-  'Pure WDC',
   'Frankenstein squads',
 ]
 
@@ -34,6 +37,7 @@ export function AppNav() {
   const [open, setOpen] = useState(false)
   const location = useLocation()
   const devUnlocked = useDevGate()
+  const { isDark, toggleTheme } = useTheme()
 
   const isActive = (path: string) => {
     if (path === '/') return location.pathname === '/'
@@ -43,15 +47,16 @@ export function AppNav() {
   const linkClass = (path: string) =>
     cn(
       'np-btn-ghost min-h-11 px-3 np-focus',
-      isActive(path) && 'bg-neutral-100 underline decoration-2 decoration-editorial-red underline-offset-4',
+      isActive(path) &&
+        'bg-neutral-100 underline decoration-2 decoration-editorial-red underline-offset-4',
     )
 
   return (
     <header className="sticky top-0 z-40 bg-paper border-b border-ink sharp-corners">
       <div className="border-b border-ink px-4 py-1.5 flex flex-wrap justify-between gap-2 text-[10px] font-mono uppercase tracking-widest text-muted">
-        <span>Vol. I · F1 Champion</span>
+        <span>Vol. II · F1 Champion</span>
         <span>{editionDate()}</span>
-        <span className="hidden sm:inline">London Edition</span>
+        <span className="hidden sm:inline">{isDark ? 'Night Edition' : 'London Edition'}</span>
       </div>
 
       <div className="max-w-screen-xl mx-auto px-4 py-3 flex items-center justify-between gap-4 border-b border-ink">
@@ -69,26 +74,39 @@ export function AppNav() {
             </Link>
           ))}
           {devUnlocked && (
-            <>
-              <Link to="/dev" className={linkClass('/dev')}>
-                Dev lab
-              </Link>
-              <Link to="/admin" className={linkClass('/admin')}>
-                Admin
-              </Link>
-            </>
+            <Link to="/admin" className={linkClass('/admin')}>
+              Admin
+            </Link>
           )}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="np-btn-secondary min-h-0 h-9 px-3 ml-2 text-[11px] np-focus"
+          >
+            {isDark ? '☀ Day' : '☾ Night'}
+          </button>
         </nav>
 
-        <button
-          type="button"
-          className="md:hidden np-btn-secondary min-h-11 w-11 p-0 np-focus"
-          aria-expanded={open}
-          aria-label={open ? 'Close menu' : 'Open menu'}
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? '×' : '≡'}
-        </button>
+        <div className="md:hidden flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="np-btn-secondary min-h-11 px-3 text-xs np-focus"
+          >
+            {isDark ? '☀' : '☾'}
+          </button>
+          <button
+            type="button"
+            className="np-btn-secondary min-h-11 w-11 p-0 np-focus"
+            aria-expanded={open}
+            aria-label={open ? 'Close menu' : 'Open menu'}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? '×' : '≡'}
+          </button>
+        </div>
       </div>
 
       <div className="np-ticker hidden sm:block" aria-hidden>
@@ -117,14 +135,9 @@ export function AppNav() {
             </Link>
           ))}
           {devUnlocked && (
-            <>
-              <Link to="/dev" className={linkClass('/dev')} onClick={() => setOpen(false)}>
-                Dev lab
-              </Link>
-              <Link to="/admin" className={linkClass('/admin')} onClick={() => setOpen(false)}>
-                Admin
-              </Link>
-            </>
+            <Link to="/admin" className={linkClass('/admin')} onClick={() => setOpen(false)}>
+              Admin
+            </Link>
           )}
         </nav>
       )}

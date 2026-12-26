@@ -84,12 +84,36 @@ export interface DraftPool {
   reserves: DraftOption[]
 }
 
+export type DraftFilterId = 'all' | 'turbo' | 'v10' | 'hybrid' | 'underdogs'
+
+export interface DraftFilterOption {
+  id: DraftFilterId
+  label: string
+  description: string
+}
+
+export const DRAFT_FILTER_OPTIONS: DraftFilterOption[] = [
+  { id: 'all', label: 'All Eras (1950–2025)', description: 'Full history of Formula 1 constructors.' },
+  { id: 'turbo', label: 'Turbo Era (1977–1988)', description: 'High-boost monsters and manual gearboxes.' },
+  { id: 'v10', label: 'V10 Era (1995–2005)', description: 'Screaming naturally aspirated icons.' },
+  { id: 'hybrid', label: 'Hybrid Era (2014–2025)', description: 'Modern turbo-hybrid power units.' },
+  { id: 'underdogs', label: 'Underdogs Only', description: 'Excludes teams that finished top 2 in the WCC.' },
+]
+
+export function parseDraftFilter(param: string | null): DraftFilterId {
+  if (param === 'turbo' || param === 'v10' || param === 'hybrid' || param === 'underdogs') {
+    return param
+  }
+  return 'all'
+}
+
 export interface SpinEntry {
   id: string
   constructorId: string
   constructorName: string
   year: number
   weight: number
+  historicalWccPosition?: number
 }
 
 export interface OpponentTeam {
@@ -236,6 +260,52 @@ export interface SeasonResult {
   runSeed: number
   simulationEra: SimulationEraChoice
   respinsUsed: number
+}
+
+export interface SandboxTeamEntry {
+  id: string
+  name: string
+  picks: DraftPick[]
+  driverPriority: DriverPriority
+  seasonPerk: SeasonPerk | null
+}
+
+export interface ConstructorStanding {
+  id: string
+  name: string
+  points: number
+  wins: number
+  podiums: number
+  isCustom: boolean
+  teamStrength?: number
+}
+
+export interface SandboxTeamSummary {
+  id: string
+  name: string
+  wccPosition: number
+  wdcPosition: number
+  driver2WdcPosition: number
+  totalPoints: number
+  wins: number
+  podiums: number
+  poles: number
+  tier: ResultTier
+  teamStrength: number
+  teamRatings: TeamRatings
+  driver1Name: string
+  driver2Name: string
+  seasonPerk: SeasonPerk | null
+}
+
+export interface MultiTeamSeasonResult {
+  year: number
+  calendar: string[]
+  runSeed: number
+  constructorStandings: ConstructorStanding[]
+  teamSummaries: SandboxTeamSummary[]
+  standings: DriverSeasonStanding[]
+  primaryResult: SeasonResult
 }
 
 export type GamePhase =

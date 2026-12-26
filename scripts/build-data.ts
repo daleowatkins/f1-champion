@@ -513,6 +513,7 @@ async function main() {
     constructorName: string
     year: number
     weight: number
+    historicalWccPosition: number
   }[] = []
 
   const constructorPointsByYear: Record<number, Record<string, number>> = {}
@@ -960,6 +961,7 @@ async function main() {
         constructorName: ed.constructor.name,
         year,
         weight: Math.max(1, 12 - ed.wccPosition) + (ed.raceDrivers.length >= 2 ? 3 : 0),
+        historicalWccPosition: ed.wccPosition,
       })
     }
 
@@ -969,11 +971,25 @@ async function main() {
   }
 
   buildDraftBadges(adminIndex)
-  build2026SimulationData()
+  const sandboxCatalog2026 = build2026SimulationData()
 
   fs.writeFileSync(path.join(OUT_DIR, 'spin-index.json'), JSON.stringify(spinIndex))
   fs.writeFileSync(path.join(OUT_DIR, 'era-rules.json'), JSON.stringify({ minYear: YEAR_MIN, maxYear: 2026 }))
   fs.writeFileSync(path.join(OUT_DIR, 'admin-ratings-index.json'), JSON.stringify(adminIndex))
+
+  const sandboxCatalog = [
+    ...adminIndex.map((e) => ({
+      y: e.year,
+      c: e.constructorId,
+      cn: e.constructorName,
+      s: e.slot,
+      id: e.optionId,
+      n: e.name,
+      r: e.rating,
+    })),
+    ...sandboxCatalog2026,
+  ]
+  fs.writeFileSync(path.join(OUT_DIR, 'sandbox-catalog.json'), JSON.stringify(sandboxCatalog))
   fs.writeFileSync(path.join(OUT_DIR, 'ratings-meta.json'), JSON.stringify({
     driver: 'Car-aware teammate talent for backmarkers; WDC leads year rating; only points leader can reach 99',
     chassis: '-5 OVR shift; GOAT chassis only reach 90+ in dominant seasons',
@@ -1076,37 +1092,138 @@ function buildDraftBadges(adminIndex: AdminIndexEntry[]) {
   fs.writeFileSync(path.join(ROOT, 'src', 'data', 'draft-badges.json'), json)
 }
 
-function build2026SimulationData() {
+interface Grid2026DriverOverride {
+  id: string
+  name?: string
+  rating?: number
+  fromYear?: number
+  fromPack?: string
+  stats?: Record<string, number>
+}
+
+interface Grid2026TeamConfig {
+  packId: string
+  id?: string
+  name?: string
+  synthetic?: boolean
+  carRating?: number
+  chassisName?: string
+  chassisRating?: number
+  engineId?: string
+  engineName?: string
+  engineRating?: number
+  engineMeta?: string
+  principalName?: string
+  principalRating?: number
+  pitTeamName?: string
+  pitTeamRating?: number
+  devBudgetName?: string
+  devBudgetRating?: number
+  devBudgetMeta?: string
+  reserveId?: string
+  reserveName?: string
+  reserveRating?: number
+  historicalWccPosition?: number
+  drivers?: Grid2026DriverOverride[]
+}
+
+interface SandboxCatalogEntry {
+  y: number
+  c: string
+  cn: string
+  s: AdminSlot
+  id: string
+  n: string
+  r: number
+}
+
+function findDriverInPack(
+  pack: DraftPoolPack | null,
+  driverId: string,
+): { id: string; name: string; rating: number; ratingBreakdown?: unknown } | null {
+  if (!pack) return null
+  return (
+    pack.draftPool.drivers.find((d) => d.id === driverId) ??
+    pack.draftPool.reserves.find((d) => d.id === driverId) ??
+    null
+  )
+}
+
+function build2026SimulationData(): SandboxCatalogEntry[] {
   const srcYear = 2025
   const dstYear = 2026
   const srcDir = path.join(OUT_DIR, 'seasons', String(srcYear))
   const dstDir = path.join(OUT_DIR, 'seasons', String(dstYear))
-  if (!fs.existsSync(srcDir)) return
+  if (!fs.existsSync(srcDir)) return []
 
   ensureDir(dstDir)
   const ratingOverrides = loadRatingOverrides()
 
+  // Load 2025 packs first so driver overrides can source across any team/year cleanly
+  const sourcePackCache = new Map<string, DraftPoolPack>()
+  const loadSourcePack = (year: number, packId: string): DraftPoolPack | null => {
+    const cacheKey = `${year}/${packId}`
+    if (sourcePackCache.has(cacheKey)) return sourcePackCache.get(cacheKey)!
+    const p = path.join(OUT_DIR, 'seasons', String(year), `${packId}.json`)
+    if (!fs.existsSync(p)) return null
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf-8')) as DraftPoolPack
+    sourcePackCache.set(cacheKey, parsed)
+    return parsed
+  }
+
+  const copied2026Packs = new Map<string, DraftPoolPack & { constructorName: string }>()
   for (const file of fs.readdirSync(srcDir)) {
     if (!file.endsWith('.json') || file === 'grid.json') continue
     const raw = fs.readFileSync(path.join(srcDir, file), 'utf-8')
     const updated = raw
       .replaceAll(String(srcYear), String(dstYear))
       .replaceAll(`-${srcYear}`, `-${dstYear}`)
-    const pack = patchPackWithYearOverrides(JSON.parse(updated) as DraftPoolPack, ratingOverrides)
+    const pack = patchPackWithYearOverrides(JSON.parse(updated) as DraftPoolPack, ratingOverrides) as DraftPoolPack & {
+      constructorName: string
+    }
+    const packId = file.replace(/\.json$/, '')
+    copied2026Packs.set(packId, pack)
     fs.writeFileSync(path.join(dstDir, file), JSON.stringify(pack))
   }
 
   const gridConfigPath = path.join(ROOT, 'data', 'curated', 'grid-2026-teams.json')
   const gridConfig = JSON.parse(fs.readFileSync(gridConfigPath, 'utf-8')) as {
-    teams: { packId: string; id?: string; name?: string }[]
+    teams: Grid2026TeamConfig[]
   }
 
   const templatePath = path.join(dstDir, 'mclaren.json')
-  if (!fs.existsSync(templatePath)) return
+  if (!fs.existsSync(templatePath)) return []
   const template = JSON.parse(fs.readFileSync(templatePath, 'utf-8')) as {
     raceCount: number
     calendar: string[]
     constructorName: string
+    opponents?: { id: string; name: string; strength: number }[]
+  }
+
+  const resolveDriverOverride = (
+    override: Grid2026DriverOverride,
+  ): { id: string; name: string; rating: number; stats?: Record<string, number>; ratingBreakdown?: unknown } => {
+    const srcYr = override.fromYear ?? srcYear
+    const srcPack = override.fromPack
+      ? srcYr === srcYear
+        ? copied2026Packs.get(override.fromPack) ?? loadSourcePack(srcYr, override.fromPack)
+        : loadSourcePack(srcYr, override.fromPack)
+      : null
+    const found = findDriverInPack(srcPack, override.id)
+    if (found) {
+      return {
+        ...found,
+        name: override.name ?? found.name,
+        rating: override.rating ?? found.rating,
+        ...(override.stats ? { stats: override.stats } : {}),
+      }
+    }
+    return {
+      id: override.id,
+      name: override.name ?? formatId(override.id),
+      rating: override.rating ?? 48,
+      stats: override.stats ?? { wins: 0, poles: 0, points: 0, raceStarts: 0 },
+    }
   }
 
   const teams: {
@@ -1116,18 +1233,109 @@ function build2026SimulationData() {
     carRating: number
     drivers: { id: string; name: string; rating: number }[]
   }[] = []
+  const catalogEntries: SandboxCatalogEntry[] = []
 
   for (const teamConfig of gridConfig.teams) {
     const oppPath = path.join(dstDir, `${teamConfig.packId}.json`)
-    if (!fs.existsSync(oppPath)) continue
-    const oppPack = JSON.parse(fs.readFileSync(oppPath, 'utf-8')) as DraftPoolPack & {
-      constructorName: string
+    let oppPack: DraftPoolPack & { constructorName: string }
+
+    if (teamConfig.synthetic) {
+      const resolvedDrivers = (teamConfig.drivers ?? []).map(resolveDriverOverride)
+      const gridId = teamConfig.id ?? teamConfig.packId
+      const displayName = teamConfig.name ?? formatId(gridId)
+      const syntheticPack = {
+        id: `${gridId}-${dstYear}`,
+        constructorId: gridId,
+        constructorName: displayName,
+        year: dstYear,
+        raceCount: template.raceCount,
+        calendar: template.calendar,
+        draftPool: {
+          drivers: resolvedDrivers,
+          chassis: [
+            {
+              id: `${gridId}-2026-chassis`,
+              name: teamConfig.chassisName ?? `${displayName} 2026`,
+              rating: teamConfig.chassisRating ?? teamConfig.carRating ?? 45,
+              meta: displayName,
+            },
+          ],
+          engines: [
+            {
+              id: teamConfig.engineId ?? `${gridId}-2026-engine`,
+              name: teamConfig.engineName ?? `${displayName} 2026 Engine`,
+              rating: teamConfig.engineRating ?? 70,
+              meta: teamConfig.engineMeta ?? displayName,
+            },
+          ],
+          teamPrincipals: [
+            {
+              id: `tp-${gridId}-${dstYear}`,
+              name: teamConfig.principalName ?? `${displayName} Team Principal`,
+              rating: teamConfig.principalRating ?? 60,
+              meta: 'Team Principal',
+            },
+          ],
+          pitTeams: [
+            {
+              id: `pit-${gridId}-${dstYear}`,
+              name: teamConfig.pitTeamName ?? `${displayName} Pit Crew`,
+              rating: teamConfig.pitTeamRating ?? 56,
+              meta: 'Pit Crew',
+            },
+          ],
+          devBudgets: [
+            {
+              id: `budget-${gridId}-${dstYear}`,
+              name: teamConfig.devBudgetName ?? `${displayName} Development Budget`,
+              rating: teamConfig.devBudgetRating ?? 70,
+              meta: teamConfig.devBudgetMeta ?? 'Moderate budget',
+            },
+          ],
+          reserves: [
+            {
+              id: teamConfig.reserveId ?? `reserve-${gridId}-${dstYear}`,
+              name: teamConfig.reserveName ?? `${displayName} Reserve Driver`,
+              rating: teamConfig.reserveRating ?? 42,
+              meta: 'Reserve Driver',
+            },
+          ],
+        },
+        opponents: template.opponents ?? [],
+        historicalWccPosition: teamConfig.historicalWccPosition ?? 11,
+      }
+      oppPack = patchPackWithYearOverrides(
+        syntheticPack as unknown as DraftPoolPack,
+        ratingOverrides,
+      ) as DraftPoolPack & { constructorName: string }
+      fs.writeFileSync(oppPath, JSON.stringify(oppPack))
+    } else {
+      if (!fs.existsSync(oppPath)) continue
+      oppPack = copied2026Packs.get(teamConfig.packId) ?? (JSON.parse(fs.readFileSync(oppPath, 'utf-8')) as DraftPoolPack & {
+        constructorName: string
+      })
+      if (teamConfig.drivers?.length) {
+        const resolvedDrivers = teamConfig.drivers.map(resolveDriverOverride)
+        oppPack = patchPackWithYearOverrides(
+          {
+            ...oppPack,
+            draftPool: {
+              ...oppPack.draftPool,
+              drivers: resolvedDrivers,
+            },
+          },
+          ratingOverrides,
+        ) as DraftPoolPack & { constructorName: string }
+        fs.writeFileSync(oppPath, JSON.stringify(oppPack))
+      }
     }
+
     const gridId = teamConfig.id ?? teamConfig.packId
-    const carRating = carRatingFromPool(oppPack.draftPool)
+    const teamName = teamConfig.name ?? oppPack.constructorName
+    const carRating = teamConfig.carRating ?? carRatingFromPool(oppPack.draftPool)
     teams.push({
       id: gridId,
-      name: teamConfig.name ?? oppPack.constructorName,
+      name: teamName,
       strength: carRating,
       carRating,
       drivers: oppPack.draftPool.drivers.slice(0, 2).map((d) => ({
@@ -1136,6 +1344,20 @@ function build2026SimulationData() {
         rating: d.rating,
       })),
     })
+
+    for (const slot of ['drivers', 'chassis', 'engines', 'teamPrincipals', 'pitTeams', 'devBudgets', 'reserves'] as AdminSlot[]) {
+      for (const opt of oppPack.draftPool[slot] ?? []) {
+        catalogEntries.push({
+          y: dstYear,
+          c: teamConfig.packId,
+          cn: teamName,
+          s: slot,
+          id: opt.id,
+          n: opt.name,
+          r: opt.rating,
+        })
+      }
+    }
   }
 
   const grid = {
@@ -1147,6 +1369,7 @@ function build2026SimulationData() {
   const gridJson = JSON.stringify(grid)
   fs.writeFileSync(path.join(dstDir, 'grid.json'), gridJson)
   fs.writeFileSync(path.join(ROOT, 'src', 'data', 'grid-2026.json'), gridJson)
+  return catalogEntries
 }
 
 main().catch((err) => {

@@ -1,11 +1,15 @@
 import { gpCode } from '../data/gpCodes'
 import type {
+  ConstructorStanding,
   DraftPick,
   DriverPriority,
   DriverRaceCell,
   DriverSeasonStanding,
+  MultiTeamSeasonResult,
   RaceResult,
   ResultTier,
+  SandboxTeamEntry,
+  SandboxTeamSummary,
   SeasonPack,
   SeasonPerk,
   SeasonResult,
@@ -358,6 +362,336 @@ export function seasonPackToSimulationGrid(pack: SeasonPack): SimulationGrid {
         { id: `${opp.id}-d2`, name: `${opp.name} #2` },
       ],
     })),
+  }
+}
+
+export function simulateMultiTeamSeason(
+  grid: SimulationGrid,
+  customTeams: SandboxTeamEntry[],
+  seed: number = Math.floor(Math.random() * 1_000_000),
+  options: {
+    includeGridOpponents?: boolean
+    simulationEra?: SimulationEraChoice
+  } = {},
+): MultiTeamSeasonResult {
+  if (customTeams.length === 0) {
+    throw new Error('At least one custom team is required for multi-team simulation.')
+  }
+
+  const rand = seededRandom(seed)
+  const rules = getEraRules(grid.year)
+  const includeGrid = options.includeGridOpponents !== false
+  const raceCount = grid.raceCount
+  const aiTeams = includeGrid ? grid.teams : []
+  const gridSize = aiTeams.length + customTeams.length
+
+  const teamStates = customTeams.map((team, idx) => {
+    const teamRatings = computeTeamRatings(team.picks)
+    const baseTeamStrength = computeTeamStrength(team.picks)
+    const carRating = computeCarRating(team.picks)
+    const supportRating = computeSupportRating(team.picks)
+    const engineerRating = computeEngineerRating(team.picks)
+    const engineerEffects = computeEngineerEffects(engineerRating)
+    const varianceMod = computeSupportVarianceModifier(supportRating)
+    const devGrowth = computeDevBudgetGrowth(team.picks) * devGrowthMultiplier(team.seasonPerk)
+    const carReliability = carRating / 100
+    const dnfRates = computePlayerDnfRates(engineerEffects, carReliability, varianceMod)
+    const dnfProfile = buildPlayerDnfProfile(dnfRates, team.seasonPerk)
+
+    const d1Id = idx === 0 ? 'd1' : `${team.id}__d1`
+    const d2Id = idx === 0 ? 'd2' : `${team.id}__d2`
+    const driver1Name = team.picks.find((p) => p.slot === 'driver1')?.option.name ?? 'Driver 1'
+    const driver2Name = team.picks.find((p) => p.slot === 'driver2')?.option.name ?? 'Driver 2'
+
+    return {
+      entry: team,
+      d1Id,
+      d2Id,
+      driver1Name,
+      driver2Name,
+      teamRatings,
+      baseTeamStrength,
+      carRating,
+      carReliability,
+      engineerRating,
+      engineerEffects,
+      varianceMod,
+      devGrowth,
+      dnfProfile,
+      formBoost: { d1: 0, d2: 0 },
+      points: 0,
+      wins: 0,
+      podiums: 0,
+      poles: 0,
+      raceResults: [] as RaceResult[],
+    }
+  })
+
+  const aiTeamPoints: Record<string, number> = {}
+  const aiTeamWins: Record<string, number> = {}
+  const aiTeamPodiums: Record<string, number> = {}
+  for (const t of aiTeams) {
+    aiTeamPoints[t.id] = 0
+    aiTeamWins[t.id] = 0
+    aiTeamPodiums[t.id] = 0
+  }
+
+  const avgCarReliability =
+    teamStates.reduce((s, t) => s + t.carReliability, 0) / teamStates.length
+  const avgEngineerDnf =
+    teamStates.reduce((s, t) => s + t.engineerEffects.dnfChance, 0) / teamStates.length
+  const aiDnfChance = Math.min(
+    0.22,
+    avgEngineerDnf + Math.max(0, 0.06 - avgCarReliability * 0.05),
+  )
+
+  const driverPoints: Record<string, number> = {}
+  const driverRaceLog: Record<string, DriverRaceCell[]> = {}
+  const allDriverMeta: {
+    id: string
+    name: string
+    teamName: string
+    teamId: string
+    isPlayer: boolean
+  }[] = []
+
+  for (let round = 0; round < raceCount; round++) {
+    const gp = grid.calendar[round] ?? `Round ${round + 1}`
+    const seasonProgress = raceCount > 1 ? round / (raceCount - 1) : 0
+
+    const gridDrivers: GridDriver[] = []
+    for (const ts of teamStates) {
+      const seasonCarBonus = ts.devGrowth * seasonProgress
+      const roundCarRating = ts.carRating * creativeRulesCarMultiplier(round, ts.entry.seasonPerk)
+      const strengths = computeDriverStrengths(
+        ts.entry.picks,
+        ts.entry.driverPriority,
+        roundCarRating,
+        seasonCarBonus,
+        ts.formBoost,
+      )
+      const pitEffects = {
+        pitstopRisk: ts.engineerEffects.pitstopRisk,
+        pitstopPenalty: ts.engineerEffects.pitstopPenalty,
+      }
+      gridDrivers.push(
+        {
+          id: ts.d1Id,
+          name: ts.driver1Name,
+          teamId: ts.entry.id,
+          teamName: ts.entry.name,
+          strength: strengths.d1,
+          isPlayer: true,
+          dnfProfile: ts.dnfProfile,
+          varianceMod: ts.varianceMod,
+          pitEffects,
+        },
+        {
+          id: ts.d2Id,
+          name: ts.driver2Name,
+          teamId: ts.entry.id,
+          teamName: ts.entry.name,
+          strength: strengths.d2,
+          isPlayer: true,
+          dnfProfile: ts.dnfProfile,
+          varianceMod: ts.varianceMod,
+          pitEffects,
+        },
+      )
+    }
+
+    for (const team of aiTeams) {
+      const carRating = team.carRating ?? team.strength
+      team.drivers.forEach((driver, index) => {
+        const strength =
+          driver.rating !== undefined
+            ? computeDriverRacePace(driver.rating, carRating)
+            : carRating * (index === 0 ? 1 : 0.93)
+        gridDrivers.push({
+          id: driver.id,
+          name: driver.name,
+          teamId: team.id,
+          teamName: team.name,
+          strength,
+          isPlayer: false,
+          varianceMod: 1,
+        })
+      })
+    }
+
+    if (round === 0) {
+      for (const d of gridDrivers) {
+        allDriverMeta.push({
+          id: d.id,
+          name: d.name,
+          teamName: d.teamName,
+          teamId: d.teamId,
+          isPlayer: d.isPlayer,
+        })
+        driverRaceLog[d.id] = []
+        driverPoints[d.id] = 0
+      }
+    }
+
+    const classification = simulateRaceClassification(gridDrivers, rand, 1, aiDnfChance)
+
+    for (const ts of teamStates) {
+      const d1Pos = classification.positions.get(ts.d1Id) ?? 'DNF'
+      const d2Pos = classification.positions.get(ts.d2Id) ?? 'DNF'
+      ts.formBoost = updateFormBoost(ts.formBoost, d1Pos, d2Pos, gridSize)
+
+      const d1Pts =
+        d1Pos === 'DNF' || d1Pos > rules.racePoints.length
+          ? 0
+          : (rules.racePoints[d1Pos - 1] ?? 0)
+      const d2Pts =
+        d2Pos === 'DNF' || d2Pos > rules.racePoints.length
+          ? 0
+          : (rules.racePoints[d2Pos - 1] ?? 0)
+      const tPts = teamPointsFromClassification(
+        [ts.d1Id, ts.d2Id],
+        classification.positions,
+        rules,
+      )
+      ts.points += tPts
+
+      const positions = [d1Pos, d2Pos].filter((p): p is number => p !== 'DNF')
+      if (positions.some((p) => p === 1)) ts.wins++
+      if (positions.some((p) => p <= 3)) ts.podiums++
+      if (
+        classification.poleDriverId === ts.d1Id ||
+        classification.poleDriverId === ts.d2Id
+      ) {
+        ts.poles++
+      }
+
+      ts.raceResults.push({
+        round: round + 1,
+        grandPrix: gp,
+        grandPrixCode: gpCode(gp),
+        driver1Position: d1Pos,
+        driver2Position: d2Pos,
+        driver1Points: d1Pts,
+        driver2Points: d2Pts,
+        teamPoints: tPts,
+      })
+    }
+
+    for (const team of aiTeams) {
+      const teamDriverIds = team.drivers.map((d) => d.id)
+      const pts = teamPointsFromClassification(teamDriverIds, classification.positions, rules)
+      aiTeamPoints[team.id] += pts
+      const positions = teamDriverIds
+        .map((id) => classification.positions.get(id))
+        .filter((p): p is number => p !== undefined && p !== 'DNF')
+      if (positions.some((p) => p === 1)) aiTeamWins[team.id]++
+      if (positions.some((p) => p <= 3)) aiTeamPodiums[team.id]++
+    }
+
+    for (const d of gridDrivers) {
+      const pos = classification.positions.get(d.id)
+      const finish = toRaceFinish(pos)
+      const pts =
+        pos !== undefined && pos !== 'DNF' && pos <= rules.racePoints.length
+          ? pointsForPosition(pos, rules)
+          : 0
+      driverPoints[d.id] = (driverPoints[d.id] ?? 0) + pts
+      driverRaceLog[d.id].push({
+        position: finish,
+        pole: classification.poleDriverId === d.id,
+        fastestLap: classification.fastestLapDriverId === d.id,
+      })
+    }
+  }
+
+  const constructorStandings: ConstructorStanding[] = [
+    ...teamStates.map((ts) => ({
+      id: ts.entry.id,
+      name: ts.entry.name,
+      points: ts.points,
+      wins: ts.wins,
+      podiums: ts.podiums,
+      isCustom: true,
+      teamStrength: ts.baseTeamStrength,
+    })),
+    ...aiTeams.map((t) => ({
+      id: t.id,
+      name: t.name,
+      points: aiTeamPoints[t.id] ?? 0,
+      wins: aiTeamWins[t.id] ?? 0,
+      podiums: aiTeamPodiums[t.id] ?? 0,
+      isCustom: false,
+      teamStrength: t.carRating ?? t.strength,
+    })),
+  ].sort((a, b) => b.points - a.points || b.wins - a.wins || b.podiums - a.podiums)
+
+  const standings: DriverSeasonStanding[] = rankedStandings(
+    allDriverMeta.map((d) => ({
+      id: d.id,
+      name: d.name,
+      teamName: d.teamName,
+      isPlayer: d.isPlayer,
+      races: driverRaceLog[d.id] ?? [],
+      totalPoints: driverPoints[d.id] ?? 0,
+    })),
+  )
+
+  const teamSummaries: SandboxTeamSummary[] = teamStates.map((ts) => {
+    const wccPosition = constructorStandings.findIndex((c) => c.id === ts.entry.id) + 1
+    const wdcPosition = championshipPosition(ts.d1Id, standings)
+    const driver2WdcPosition = championshipPosition(ts.d2Id, standings)
+    const reliability = ts.carReliability * (ts.engineerRating / 100)
+    return {
+      id: ts.entry.id,
+      name: ts.entry.name,
+      wccPosition,
+      wdcPosition,
+      driver2WdcPosition,
+      totalPoints: ts.points,
+      wins: ts.wins,
+      podiums: ts.podiums,
+      poles: Math.max(ts.poles, Math.round(ts.wins * 0.6 * reliability)),
+      tier: determineTier(wccPosition, wdcPosition, driver2WdcPosition),
+      teamStrength: ts.baseTeamStrength,
+      teamRatings: ts.teamRatings,
+      driver1Name: ts.driver1Name,
+      driver2Name: ts.driver2Name,
+      seasonPerk: ts.entry.seasonPerk,
+    }
+  })
+
+  const primary = teamStates[0]
+  const primarySummary = teamSummaries[0]
+  const primaryResult: SeasonResult = {
+    tier: primarySummary.tier,
+    wccPosition: primarySummary.wccPosition,
+    wdcPosition: primarySummary.wdcPosition,
+    driver2WdcPosition: primarySummary.driver2WdcPosition,
+    totalPoints: primarySummary.totalPoints,
+    wins: primarySummary.wins,
+    podiums: primarySummary.podiums,
+    poles: primarySummary.poles,
+    raceResults: primary.raceResults,
+    standings,
+    calendar: grid.calendar,
+    teamStrength: primary.baseTeamStrength,
+    teamRatings: primary.teamRatings,
+    constructorName: primary.entry.name,
+    year: grid.year,
+    seasonPerk: primary.entry.seasonPerk,
+    runSeed: seed,
+    simulationEra: options.simulationEra ?? { type: '2026' },
+    respinsUsed: 0,
+  }
+
+  return {
+    year: grid.year,
+    calendar: grid.calendar,
+    runSeed: seed,
+    constructorStandings,
+    teamSummaries,
+    standings,
+    primaryResult,
   }
 }
 

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   availableSpinEntries,
   chassisModelNumber,
+  filterSpinEntries,
   pickLatestChassisOption,
   pickRandomSpin,
   spinEntryKey,
@@ -93,5 +94,48 @@ describe('spinPool exclusion', () => {
     const pool = availableSpinEntries(entries, new Set(['b-2001', 'c-2002']))
     expect(pool).toHaveLength(1)
     expect(pool[0].constructorId).toBe('a')
+  })
+})
+
+describe('filterSpinEntries', () => {
+  const eraEntries: SpinEntry[] = [
+    { id: 'lotus-1982', constructorId: 'lotus', constructorName: 'Lotus', year: 1982, weight: 8, historicalWccPosition: 5 },
+    { id: 'mclaren-1988', constructorId: 'mclaren', constructorName: 'McLaren', year: 1988, weight: 14, historicalWccPosition: 1 },
+    { id: 'ferrari-2002', constructorId: 'ferrari', constructorName: 'Ferrari', year: 2002, weight: 14, historicalWccPosition: 1 },
+    { id: 'bar-2004', constructorId: 'bar', constructorName: 'BAR', year: 2004, weight: 13, historicalWccPosition: 2 },
+    { id: 'mercedes-2020', constructorId: 'mercedes', constructorName: 'Mercedes', year: 2020, weight: 14, historicalWccPosition: 1 },
+    { id: 'haas-2022', constructorId: 'haas', constructorName: 'Haas', year: 2022, weight: 7, historicalWccPosition: 8 },
+  ]
+
+  it('returns all entries for all filter', () => {
+    expect(filterSpinEntries(eraEntries, 'all')).toHaveLength(eraEntries.length)
+  })
+
+  it('filters Turbo era (1977-1988)', () => {
+    expect(filterSpinEntries(eraEntries, 'turbo').map((e) => e.id)).toEqual([
+      'lotus-1982',
+      'mclaren-1988',
+    ])
+  })
+
+  it('filters V10 era (1995-2005)', () => {
+    expect(filterSpinEntries(eraEntries, 'v10').map((e) => e.id)).toEqual([
+      'ferrari-2002',
+      'bar-2004',
+    ])
+  })
+
+  it('filters Hybrid era (2014-2025)', () => {
+    expect(filterSpinEntries(eraEntries, 'hybrid').map((e) => e.id)).toEqual([
+      'mercedes-2020',
+      'haas-2022',
+    ])
+  })
+
+  it('filters Underdogs (outside top 2 WCC)', () => {
+    expect(filterSpinEntries(eraEntries, 'underdogs').map((e) => e.id)).toEqual([
+      'lotus-1982',
+      'haas-2022',
+    ])
   })
 })

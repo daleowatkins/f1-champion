@@ -1,5 +1,11 @@
-import type { SeasonResult } from '../types/game'
-import type { DraftPick } from '../types/game'
+import type {
+  DraftFilterId,
+  DraftPick,
+  GameMode,
+  SeasonResult,
+  SimulationEraPolicy,
+  SlotType,
+} from '../types/game'
 import { computeSeasonAchievements } from '../engine/seasonAchievements'
 import { TIER_LABELS } from '../engine/simulateSeason'
 
@@ -12,6 +18,14 @@ export interface TrophySlot {
   count: number
 }
 
+export interface ArchivedPickSummary {
+  slot: SlotType
+  name: string
+  year: number
+  constructorName: string
+  rating: number
+}
+
 export interface ArchivedRun {
   id: string
   savedAt: string
@@ -20,11 +34,28 @@ export interface ArchivedRun {
   wccPosition: number
   year: number
   achievements: string[]
+  totalPoints?: number
+  wins?: number
+  podiums?: number
+  teamStrength?: number
+  bestWdcPosition?: number
+  mode?: GameMode
+  eraPolicy?: SimulationEraPolicy
+  draftFilter?: DraftFilterId
+  picksSummary?: ArchivedPickSummary[]
 }
 
 export interface TrophyCabinetState {
   trophies: TrophySlot[]
   runs: ArchivedRun[]
+}
+
+export interface PersonalBests {
+  totalRuns: number
+  championships: number
+  highestPoints: number | null
+  mostWins: number | null
+  lowestOvrChampion: { teamStrength: number; year: number; tier: string } | null
 }
 
 const TIER_TROPHIES: Record<string, { label: string; emoji: string }> = {
@@ -70,8 +101,13 @@ function upsertTrophy(trophies: TrophySlot[], id: string, label: string, emoji: 
 
 export function archiveRun(
   result: SeasonResult,
-  _picks: DraftPick[],
+  picks: DraftPick[],
   runSeed: number,
+  meta?: {
+    mode?: GameMode
+    eraPolicy?: SimulationEraPolicy
+    draftFilter?: DraftFilterId
+  },
 ): TrophyCabinetState {
   const state = loadState()
   const achievements = computeSeasonAchievements(result)
@@ -92,6 +128,14 @@ export function archiveRun(
     )
   }
 
+  const picksSummary: ArchivedPickSummary[] = picks.map((p) => ({
+    slot: p.slot,
+    name: p.option.name,
+    year: p.sourceYear,
+    constructorName: p.sourceConstructorName,
+    rating: p.option.rating,
+  }))
+
   const run: ArchivedRun = {
     id: `${Date.now()}-${runSeed}`,
     savedAt: new Date().toISOString(),
@@ -100,6 +144,15 @@ export function archiveRun(
     wccPosition: result.wccPosition,
     year: result.year,
     achievements: achievedIds,
+    totalPoints: result.totalPoints,
+    wins: result.wins,
+    podiums: result.podiums,
+    teamStrength: result.teamStrength,
+    bestWdcPosition: Math.min(result.wdcPosition, result.driver2WdcPosition),
+    mode: meta?.mode ?? 'classic',
+    eraPolicy: meta?.eraPolicy ?? '2026',
+    draftFilter: meta?.draftFilter ?? 'all',
+    picksSummary,
   }
 
   const next: TrophyCabinetState = {
@@ -108,6 +161,46 @@ export function archiveRun(
   }
   saveState(next)
   return next
+}
+
+export function computePersonalBests(runs: ArchivedRun[]): PersonalBests {
+  let championships = 0
+  let highestPoints: number | null = null
+  let mostWins: number | null = null
+  let lowestOvrChampion: PersonalBests['lowestOvrChampion'] = null
+
+  for (const run of runs) {
+    const isChampion = run.wccPosition === 1
+    if (isChampion) championships++
+
+    if (typeof run.totalPoints === 'number') {
+      if (highestPoints === null || run.totalPoints > highestPoints) {
+        highestPoints = run.totalPoints
+      }
+    }
+    if (typeof run.wins === 'number') {
+      if (mostWins === null || run.wins > mostWins) {
+        mostWins = run.wins
+      }
+    }
+    if (isChampion && typeof run.teamStrength === 'number') {
+      if (!lowestOvrChampion || run.teamStrength < lowestOvrChampion.teamStrength) {
+        lowestOvrChampion = {
+          teamStrength: run.teamStrength,
+          year: run.year,
+          tier: run.tier,
+        }
+      }
+    }
+  }
+
+  return {
+    totalRuns: runs.length,
+    championships,
+    highestPoints,
+    mostWins,
+    lowestOvrChampion,
+  }
 }
 
 export function getTrophyCabinet(): TrophyCabinetState {

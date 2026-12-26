@@ -52,7 +52,17 @@ export function gpFlag(grandPrix: string): string {
 export function wikiPositionBg(
   position: number | 'Ret' | null,
   pointsPositions: number,
+  dark = false,
 ): string {
+  if (dark) {
+    if (position === null) return '#1a1a17'
+    if (position === 'Ret') return '#4a254d'
+    if (position === 1) return '#5c4f14'
+    if (position === 2) return '#3d3f44'
+    if (position === 3) return '#5c3d18'
+    if (position <= pointsPositions) return '#1d4728'
+    return '#233057'
+  }
   if (position === null) return '#f8f9fa'
   if (position === 'Ret') return '#EFCFFF'
   if (position === 1) return '#FFFFBF'

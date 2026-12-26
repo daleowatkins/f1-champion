@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { applyDevGateFromUrl } from './config/devGate'
 import { loadDraftBadges } from './engine/badges'
 import { initAnalytics } from './lib/analytics'
@@ -8,7 +8,7 @@ import { Home } from './pages/Home'
 import { Play } from './pages/Play'
 import { HowToPlay } from './pages/HowToPlay'
 import { Admin } from './pages/Admin'
-import { DevLab } from './pages/DevLab'
+import { Sandbox } from './pages/Sandbox'
 import { TrophyCabinet } from './pages/TrophyCabinet'
 import { Feedback } from './pages/Feedback'
 
@@ -27,9 +27,10 @@ export default function App() {
         <Route element={<AppLayout />}>
           <Route path="/" element={<Home />} />
           <Route path="/play" element={<Play />} />
+          <Route path="/sandbox" element={<Sandbox />} />
           <Route path="/how-to-play" element={<HowToPlay />} />
           <Route path="/admin" element={<Admin />} />
-          <Route path="/dev" element={<DevLab />} />
+          <Route path="/dev" element={<Navigate to="/sandbox" replace />} />
           <Route path="/trophy-cabinet" element={<TrophyCabinet />} />
           <Route path="/feedback" element={<Feedback />} />
         </Route>

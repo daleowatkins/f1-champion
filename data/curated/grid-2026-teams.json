@@ -3,12 +3,81 @@
     { "packId": "mclaren" },
     { "packId": "mercedes" },
     { "packId": "ferrari" },
-    { "packId": "red-bull" },
+    {
+      "packId": "red-bull",
+      "drivers": [
+        { "id": "max-verstappen", "fromPack": "red-bull" },
+        { "id": "isack-hadjar", "fromPack": "racing-bulls" }
+      ]
+    },
     { "packId": "aston-martin" },
     { "packId": "williams" },
-    { "packId": "alpine" },
+    {
+      "packId": "alpine",
+      "drivers": [
+        { "id": "pierre-gasly", "fromPack": "alpine" },
+        {
+          "id": "franco-colapinto",
+          "name": "Franco Alejandro Colapinto",
+          "rating": 47,
+          "fromYear": 2024,
+          "fromPack": "williams"
+        }
+      ]
+    },
     { "packId": "haas" },
-    { "packId": "racing-bulls" },
-    { "packId": "kick-sauber", "id": "audi", "name": "Audi" }
+    {
+      "packId": "racing-bulls",
+      "drivers": [
+        { "id": "liam-lawson", "fromPack": "racing-bulls" },
+        {
+          "id": "arvid-lindblad",
+          "name": "Arvid Lindblad",
+          "rating": 48,
+          "stats": { "wins": 0, "poles": 0, "points": 0, "raceStarts": 0 }
+        }
+      ]
+    },
+    { "packId": "kick-sauber", "id": "audi", "name": "Audi" },
+    {
+      "packId": "cadillac",
+      "id": "cadillac",
+      "name": "Cadillac",
+      "synthetic": true,
+      "carRating": 44,
+      "chassisName": "Cadillac F1 2026",
+      "chassisRating": 42,
+      "engineId": "ferrari-066-12-16-v6-t-h",
+      "engineName": "Ferrari 2026 V6 T H",
+      "engineRating": 74,
+      "engineMeta": "Ferrari",
+      "principalName": "Cadillac Team Principal",
+      "principalRating": 60,
+      "pitTeamName": "Cadillac Pit Crew",
+      "pitTeamRating": 56,
+      "devBudgetName": "Cadillac Development Budget",
+      "devBudgetRating": 72,
+      "devBudgetMeta": "Large budget",
+      "reserveName": "Colton Herta",
+      "reserveId": "colton-herta",
+      "reserveRating": 45,
+      "historicalWccPosition": 11,
+      "drivers": [
+        {
+          "id": "sergio-perez",
+          "name": "Sergio Pérez Mendoza",
+          "rating": 70,
+          "fromYear": 2024,
+          "fromPack": "red-bull"
+        },
+        {
+          "id": "valtteri-bottas",
+          "name": "Valtteri Bottas",
+          "rating": 62,
+          "fromYear": 2024,
+          "fromPack": "kick-sauber"
+        }
+      ]
+    }
   ]
 }

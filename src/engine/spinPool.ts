@@ -1,4 +1,5 @@
 import type {
+  DraftFilterId,
   DraftOption,
   DraftPick,
   DraftPool,
@@ -74,6 +75,22 @@ const QUALITY_BOOST = 0.2
 export interface SpinPickOptions {
   excludedKeys?: ReadonlySet<string>
   excludedConstructorIds?: ReadonlySet<string>
+}
+
+/** Filter the spin pool by era or underdog rule-set. Falls back to all entries if empty. */
+export function filterSpinEntries(
+  entries: SpinEntry[],
+  filter: DraftFilterId,
+): SpinEntry[] {
+  if (filter === 'all') return entries
+  const filtered = entries.filter((e) => {
+    if (filter === 'turbo') return e.year >= 1977 && e.year <= 1988
+    if (filter === 'v10') return e.year >= 1995 && e.year <= 2005
+    if (filter === 'hybrid') return e.year >= 2014 && e.year <= 2025
+    if (filter === 'underdogs') return (e.historicalWccPosition ?? 99) > 2
+    return true
+  })
+  return filtered.length > 0 ? filtered : entries
 }
 
 /** Teams already rolled — excluded from the next spin. */

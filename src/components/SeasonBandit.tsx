@@ -94,15 +94,15 @@ export function SeasonBandit({ onComplete, runSeed = null }: Props) {
 
   return (
     <div className="max-w-lg mx-auto text-center np-section-inverted p-8 sm:p-10 border border-ink">
-      <p className="font-mono text-[10px] uppercase tracking-widest mb-2 text-neutral-400">Pre-season bonus</p>
-      <h2 className="font-serif text-2xl font-extrabold tracking-tight mb-2 text-paper">
+      <p className="font-mono text-[10px] uppercase tracking-widest mb-2 opacity-70">Pre-season bonus</p>
+      <h2 className="font-serif text-2xl font-extrabold tracking-tight mb-2">
         Paddock Fruit Machine
       </h2>
-      <p className="text-neutral-400 text-sm mb-8">
+      <p className="opacity-75 text-sm mb-8">
         Pull the lever. Line up three trophies for a random season perk — roughly 1 in 5 runs.
       </p>
 
-      <div className="border border-paper bg-ink p-4 mb-6">
+      <div className="border border-current/30 bg-black/20 p-4 mb-6">
         <div className="grid grid-cols-3 gap-3 mb-4">
           {displayReels.map((symbolId, index) => (
             <div key={index} className="overflow-hidden np-inset p-1">

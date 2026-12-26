@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  DraftFilterId,
   DraftPick,
   DriverPriority,
   GameMode,
@@ -18,6 +19,7 @@ import { simulateSeason } from '../engine/simulateSeason'
 import { buildHistoricalSimulationGrid } from '../engine/historicalGrid'
 import {
   DEFAULT_SIMULATION_GRID,
+  filterSpinEntries,
   loadSeasonPack,
   loadSimulationGrid,
   loadSpinIndex,
@@ -46,11 +48,13 @@ interface GameState {
   runSeed: number | null
   simulationEra: SimulationEraChoice
   simulationEraPolicy: SimulationEraPolicy
+  draftFilter: DraftFilterId
   respinsAtCurrentSlot: number
   rolledSpinKeys: string[]
   slotRolledConstructorIds: string[]
 
   setMode: (mode: GameMode, eraPolicy?: SimulationEraPolicy) => void
+  setDraftFilter: (filter: DraftFilterId) => void
   setRunSeed: (seed: number | null) => void
   setDriverPriority: (priority: DriverPriority) => void
   initSpinIndex: () => Promise<void>
@@ -108,11 +112,13 @@ async function spinForSlot(
   excludedKeys: string[],
   excludedConstructorIds: string[],
   randomRespin = false,
+  draftFilter: DraftFilterId = 'all',
 ): Promise<{
   spinEntry: SpinEntry
   seasonPack: SeasonPack
 }> {
-  const entries = spinIndex.length > 0 ? spinIndex : await loadSpinIndex()
+  const allEntries = spinIndex.length > 0 ? spinIndex : await loadSpinIndex()
+  const entries = filterSpinEntries(allEntries, draftFilter)
   const pickOptions = {
     excludedKeys: rolledKeysSet(excludedKeys),
     excludedConstructorIds: rolledKeysSet(excludedConstructorIds),
@@ -171,6 +177,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   runSeed: null,
   simulationEra: { type: '2026' },
   simulationEraPolicy: '2026',
+  draftFilter: 'all',
   respinsAtCurrentSlot: 0,
   rolledSpinKeys: [],
   slotRolledConstructorIds: [],
@@ -185,6 +192,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       simulationEra: { type: '2026' },
     })
   },
+
+  setDraftFilter: (filter) => set({ draftFilter: filter }),
 
   setRunSeed: (seed) => set({ runSeed: seed }),
 
@@ -214,7 +223,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   startSpin: async () => {
-    const { spinIndex, simulationGrid, runSeed, simulationEraPolicy } = get()
+    const { spinIndex, simulationGrid, runSeed, simulationEraPolicy, draftFilter } = get()
     set({ phase: 'spinning', respinsAtCurrentSlot: 0 })
     const { spinEntry, seasonPack } = await spinForSlot(
       spinIndex,
@@ -224,6 +233,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       [],
       [],
       false,
+      draftFilter,
     )
     const entries = spinIndex.length > 0 ? spinIndex : await loadSpinIndex()
     const simulationEra: SimulationEraChoice =
@@ -258,6 +268,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       respinsAtCurrentSlot,
       rolledSpinKeys,
       slotRolledConstructorIds,
+      draftFilter,
     } = get()
     const maxRespins = isDevUnlocked() ? Number.POSITIVE_INFINITY : RESPINS_PER_RUN
     if (respinsUsed >= maxRespins) return
@@ -271,6 +282,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       rolledSpinKeys,
       slotRolledConstructorIds,
       true,
+      draftFilter,
     )
     const rollRecord = recordRoll(rolledSpinKeys, slotRolledConstructorIds, spinEntry)
     set({
@@ -370,7 +382,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     set({ phase: 'spinning', respinsAtCurrentSlot: 0, slotRolledConstructorIds: [] })
     try {
-      const { rolledSpinKeys } = get()
+      const { rolledSpinKeys, draftFilter } = get()
       const spun = await spinForSlot(
         spinIndex,
         runSeed,
@@ -379,6 +391,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         rolledSpinKeys,
         [],
         false,
+        draftFilter,
       )
       const rollRecord = recordRoll(rolledSpinKeys, [], spun.spinEntry)
       set({
@@ -396,7 +409,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   finishSimulation: () => {
-    const { result, picks, runSeed, mode, respinsUsed, simulationEra } = get()
+    const { result, picks, runSeed, mode, respinsUsed, simulationEra, simulationEraPolicy, draftFilter } = get()
     if (result) {
       trackEvent('game_complete', {
         mode,
@@ -406,7 +419,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         respins_used: respinsUsed,
       })
       if (runSeed !== null) {
-        archiveRun(result, picks, runSeed)
+        archiveRun(result, picks, runSeed, {
+          mode,
+          eraPolicy: simulationEraPolicy,
+          draftFilter,
+        })
       }
     }
     set({ phase: 'results' })
@@ -431,6 +448,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       runSeed: null,
       simulationEra: { type: '2026' },
       simulationEraPolicy: '2026',
+      draftFilter: 'all',
       respinsAtCurrentSlot: 0,
       rolledSpinKeys: [],
       slotRolledConstructorIds: [],

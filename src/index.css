@@ -19,6 +19,69 @@
   --color-neutral-200: #e5e5e5;
 }
 
+[data-theme="dark"] {
+  --color-paper: #121210;
+  --color-ink: #f0efe9;
+  --color-surface: #121210;
+  --color-foreground: #f0efe9;
+  --color-muted: #a3a39b;
+  --color-muted-border: #2c2c28;
+  --color-accent: #ef3333;
+  --color-editorial-red: #ef3333;
+  --color-destructive: #ef3333;
+  --color-placeholder: #73736c;
+  --color-neutral-100: #1c1c18;
+  --color-neutral-200: #282824;
+}
+
+[data-theme="dark"] body {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4'%3E%3Cpath fill='%23f0efe9' fill-opacity='0.05' d='M1 3h1v1H1V3zm2-2h1v1H3V1z'%3E%3C/path%3E%3C/svg%3E");
+}
+
+[data-theme="dark"] .newsprint-texture::before {
+  background-image:
+    linear-gradient(0deg, transparent 98%, rgb(255 255 255 / 0.03) 100%),
+    linear-gradient(90deg, transparent 98%, rgb(255 255 255 / 0.03) 100%);
+}
+
+[data-theme="dark"] .np-input:focus {
+  background-color: #23231f;
+}
+
+[data-theme="dark"] .np-input option {
+  background-color: #1c1c18;
+  color: #f0efe9;
+}
+
+[data-theme="dark"] .np-ticker {
+  background-color: #1c1c18;
+  color: #f0efe9;
+  border-color: var(--color-muted-border);
+}
+
+[data-theme="dark"] .np-section-inverted {
+  background-color: #1c1c18;
+  color: #f0efe9;
+  border-color: var(--color-ink);
+}
+
+[data-theme="dark"] .np-btn-inverted {
+  background-color: #f0efe9;
+  color: #121210;
+  border-color: #f0efe9;
+}
+
+[data-theme="dark"] .np-btn-inverted:hover:not(:disabled) {
+  background-color: transparent;
+  color: #f0efe9;
+}
+
+[data-theme="dark"] .option-shine-badge-prime {
+  color: #111111;
+  background-color: #ffd700;
+  border-color: #111111;
+}
+
 html {
   scroll-behavior: smooth;
 }
